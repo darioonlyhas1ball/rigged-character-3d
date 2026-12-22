@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>带骨架的 3D 角色</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+<script type="importmap">{"imports": {"three": "./vendor/three.module.js"}}</script>
+</head>
+<body>
+<canvas id="stage" aria-label="3D 角色，可拖动旋转"></canvas>
+<p id="status" role="status">正在载入模型…</p>
+<section id="panel" aria-label="控制面板">
+  <div class="row" id="clips" role="group" aria-label="动作"></div>
+  <div class="row" role="group" aria-label="显示">
+    <button data-toggle="bones" aria-pressed="false">骨架</button>
+    <button data-toggle="pose" aria-pressed="false">摆姿势</button>
+    <button data-toggle="outline" aria-pressed="true">描边</button>
+    <button data-toggle="wire" aria-pressed="false">网格</button>
+    <button data-toggle="spin" aria-pressed="false">自动旋转</button>
+  </div>
+  <div class="row sliders">
+    <label>微笑 <input type="range" id="Smile" min="0" max="1" step="0.01" value="0.25"></label>
+    <label>张嘴 <input type="range" id="MouthOpen" min="0" max="1" step="0.01" value="0"></label>
+  </div>
+  <p id="hint">拖动旋转，滚轮缩放</p>
+</section>
+<script type="module" src="viewer.js"></script>
+</body>
+</html>
