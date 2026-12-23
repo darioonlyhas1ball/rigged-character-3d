@@ -21,51 +21,63 @@ floor.position.y = -0.002;
 scene.add(floor);
 
 // ------------------------------------------------------------------ toon look
-const lightDir = new THREE.Vector3(-0.45, 0.62, 0.75).normalize();
-const lightView = { value: new THREE.Vector3() };
-const NO_OUTLINE = new Set(['Eyes', 'Lashes', 'Mouth', 'EarInner', 'HairUnder']);
-// Shadow tint, outline colour, and where the light/shadow edge falls, by material
+// The key light travels with the camera, so every side of the character is lit the way it was drawn
+const light = { value: new THREE.Vector3(-0.42, 0.56, 0.72).normalize() };
+// Shadow tint, outline colour, where the light/shadow edge falls, outline width in millimetres (0 = none)
+const CLOTH = ['#dcd3ec', '#5d5468', -0.02, 1.5];
+const SKIN = ['#f6dcd8', '#85686f', -0.12, 1.3];
+const HAIR = ['#eadfe6', '#64555f', -0.2, 1.2];
 const LOOK = {
-  Face: ['#fdeeeb', '#a57583', -0.62], Skin: ['#fbe8e4', '#a57583', -0.1], Legs: ['#fbe8e4', '#a57583', -0.1],
-  Hair: ['#e9dfe8', '#7a6480', -0.12], HairTop: ['#e9dfe8', '#7a6480', -0.12], HairUnder: ['#c9b8cc', '#7a6480', 0.1],
-  EarInner: ['#ffffff', '#a57583', -2],
-  Eyes: ['#ffffff', '#000000', -2], Lashes: ['#ffffff', '#000000', -2], Mouth: ['#ffffff', '#000000', -2],
+  Face: ['#f6dcd8', '#6b5059', -0.55, 1.3], Skin: SKIN, Legs: SKIN, Neck: ['#f6dcd8', '#6b5059', -0.4, 1.3], Ears: ['#f6dcd8', '#6b5059', -0.5, 1.2],
+  Hair: ['#eadfe6', '#75646c', -0.2, 0.95], HairTop: HAIR, HairUnder: ['#e6dcf0', '#64555f', 0, 0],
+  Eyes: ['#ffffff', '', -2, 0], Lashes: ['#ffffff', '', -2, 0], LowerLashes: ['#ffffff', '', -2, 0], Brows: ['#ffffff', '', -2, 0], Mouth: ['#ffffff', '', -2, 0],
 };
-const LOOK_CLOTH = ['#e4dcf0', '#6a5590', -0.05];
+// Lashes and brows are drawn over the fringe, as in the character sheet: how far to pull them forward, in metres
+const PULL = { Lashes: 0.03, Brows: 0.034 };
 
 function toon(src) {
-  const [shade, , edge] = LOOK[src.name] ?? LOOK_CLOTH;
+  const [shade, , edge] = LOOK[src.name] ?? CLOTH;
   const m = new THREE.MeshBasicMaterial({ name: src.name, map: src.map, color: src.color });
   if (m.map) m.map.anisotropy = 8;
   m.onBeforeCompile = (s) => {
-    s.uniforms.uLight = lightView;
+    s.uniforms.uLight = light;
     s.uniforms.uShade = { value: new THREE.Color(shade) };
     s.uniforms.uEdge = { value: edge };
+    s.uniforms.uPull = { value: PULL[src.name] ?? 0 };
     s.vertexShader = s.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vN;')
-      .replace('#include <project_vertex>', '#include <project_vertex>\nvN = transformedNormal;');
+      .replace('#include <common>', '#include <common>\nvarying vec3 vN; uniform float uPull;')
+      .replace('#include <project_vertex>', `#include <project_vertex>
+        vN = transformedNormal;
+        if (uPull > 0.0) {
+          vec4 q = projectionMatrix * vec4(mvPosition.xyz * (1.0 - uPull / length(mvPosition.xyz)), 1.0);
+          gl_Position.z = q.z / q.w * gl_Position.w;
+        }`);
     s.fragmentShader = s.fragmentShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vN; uniform vec3 uLight, uShade; uniform float uEdge;')
       .replace('#include <map_fragment>', `#include <map_fragment>
         float ndl = dot(normalize(vN), uLight);
-        diffuseColor.rgb *= mix(uShade, vec3(1.0), smoothstep(uEdge - 0.03, uEdge + 0.03, ndl));`);
+        diffuseColor.rgb *= mix(uShade, vec3(1.0), smoothstep(uEdge - 0.05, uEdge + 0.05, ndl));`);
   };
   m.customProgramCacheKey = () => 'toon';
   return m;
 }
 
-function hull(name) {
-  const m = new THREE.MeshBasicMaterial({ color: (LOOK[name] ?? LOOK_CLOTH)[1], side: THREE.BackSide });
+// Outline: a slightly inflated copy of the mesh, seen from the inside
+function hull(name, geometry) {
+  const [, color, , mm] = LOOK[name] ?? CLOTH;
+  const own = !!geometry.getAttribute('_outline');       // real surface normals where shading normals were edited
+  const m = new THREE.MeshBasicMaterial({ color, side: THREE.BackSide });
   m.onBeforeCompile = (s) => {
-    s.uniforms.uWidth = { value: name === 'Hair' ? 0.0010 : 0.0016 };
+    s.uniforms.uWidth = { value: mm / 1000 };
     s.vertexShader = s.vertexShader
-      .replace('#include <common>', '#include <common>\nuniform float uWidth;')
+      .replace('#include <common>', `#include <common>\nuniform float uWidth;${own ? '\nattribute vec3 _outline;' : ''}`)
+      .replace('#include <beginnormal_vertex>', own ? 'vec3 objectNormal = _outline;' : '#include <beginnormal_vertex>')
       .replace('#include <project_vertex>', `#include <project_vertex>
         mvPosition.xyz -= normalize(transformedNormal)   // three flips normals for BackSide
           * uWidth * clamp(-mvPosition.z / 4.0, 0.35, 1.6);
         gl_Position = projectionMatrix * mvPosition;`);
   };
-  m.customProgramCacheKey = () => 'hull';
+  m.customProgramCacheKey = () => 'hull' + own;
   return m;
 }
 
@@ -249,7 +261,6 @@ function applyFace() {
 }
 function render() {
   camera.updateMatrixWorld();
-  lightView.value.copy(lightDir).transformDirection(camera.matrixWorldInverse);
   renderer.render(scene, camera);
 }
 
@@ -263,8 +274,8 @@ new GLTFLoader().load('character.glb', (gltf) => {
     o.frustumCulled = false;
     toons.push(o.material);
     if (o.morphTargetDictionary) faces.push(o);
-    if (NO_OUTLINE.has(name)) continue;
-    const h = new THREE.SkinnedMesh(o.geometry, hull(name));
+    if (!(LOOK[name] ?? CLOTH)[3]) continue;
+    const h = new THREE.SkinnedMesh(o.geometry, hull(name, o.geometry));
     h.bind(o.skeleton, o.bindMatrix);
     h.frustumCulled = false;
     o.parent.add(h);
